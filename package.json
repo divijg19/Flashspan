@@ -24,7 +24,7 @@
 		"@solidjs/testing-library": "^0.8.10",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/user-event": "^14.6.13",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.11",
 		"@vitest/coverage-v8": "5.1.1",
 		"jsdom": "^31.0.1",
 		"typescript": "^7.0.2",
