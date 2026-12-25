@@ -23,6 +23,49 @@ export const COUNTDOWN_TICK_MS = 1000;
  */
 export const PRE_FLASH_SETTLE_MS = 100;
 
+/** Rust: `MAX_REPAY_MS` in `core/timing.rs`. */
+export const MAX_REPAY_MS = 25;
+
+/** Rust: `REPAY_FRACTION` in `core/timing.rs`. */
+export const REPAY_FRACTION = 0.1;
+
+/** Rust: `REANCHOR_AFTER_MS` in `core/timing.rs`. */
+export const REANCHOR_AFTER_MS = 1000;
+
+export interface NextDelay {
+	delayMs: number;
+	/** Added to the session anchor when the schedule re-anchors. */
+	anchorShiftMs: number;
+}
+
+/**
+ * Delay before the event scheduled at `targetMs`, given `nowMs` on the same
+ * monotonic clock and the interval since the previous event.
+ *
+ * Lateness is repaid at most `min(MAX_REPAY_MS, REPAY_FRACTION * intervalMs)`
+ * per step, so no exposure ever falls below that floor and systematic
+ * per-step overhead cannot accumulate drift. Lateness beyond
+ * `REANCHOR_AFTER_MS` (a stall, not overhead) re-anchors instead: the caller
+ * shifts its anchor by `anchorShiftMs`, the next target lands a full interval
+ * out, and the session stretches by the stall exactly once — no catch-up
+ * burst, no unseen number.
+ */
+export function nextDelayMs(
+	targetMs: number,
+	nowMs: number,
+	intervalMs: number,
+): NextDelay {
+	const debtMs = nowMs - targetMs;
+	if (debtMs > REANCHOR_AFTER_MS) {
+		return { delayMs: intervalMs, anchorShiftMs: debtMs + intervalMs };
+	}
+	const capMs = Math.min(MAX_REPAY_MS, intervalMs * REPAY_FRACTION);
+	return {
+		delayMs: Math.max(targetMs - nowMs, intervalMs - capMs),
+		anchorShiftMs: 0,
+	};
+}
+
 /**
  * Numbers replace one another continuously during a session: there is no
  * inter-number gap and no blank step. Rust: `core/timing.rs`.

@@ -309,6 +309,17 @@ jobs:
           RUSTFLAGS: "--remap-path-prefix=/home/runner=/U"
         run: bun run build:web
 
+      # The loader resolves ./pkg/... at runtime and silently falls back to
+      # the JS planner on a miss, so a copy step that stopped landing files
+      # would ship a degraded bundle with no failing signal. Assert the
+      # payload is in dist before packaging.
+      - name: Verify WASM payload in web bundle
+        run: |
+          set -euo pipefail
+          test -f dist/assets/pkg/flashspan_core.js
+          test -f dist/assets/pkg/flashspan_core_bg.wasm
+          test -s dist/assets/pkg/flashspan_core_bg.wasm
+
       - name: Package web bundle
         shell: bash
         run: |

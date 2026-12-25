@@ -75,33 +75,7 @@ The web build needs `BigInt` for exact answer grading (Chrome 67+, Firefox 68+, 
 
 The Rust core compiled to WebAssembly additionally requires the bulk-memory and non-trapping-float-to-int proposals, which current Rust emits unconditionally: Chrome 75+, Firefox 79+, Safari 15+, Edge 79+. Older browsers are still served the app, which detects the unavailable module and runs the equivalent JavaScript planner.
 
-## Development
-
-```bash
-bun install
-```
-
-## Available Scripts
-
-In the project directory:
-
-### `bun run dev`
-
-Runs the app in development mode.
-
-### `bun run build`
-
-Builds the frontend for production to the `dist` folder.
-
-### `bun run build:wasm`
-
-Builds only the WASM bridge (Rust backend compiled to WebAssembly).
-
-### `bun run build:web`
-
-Builds WASM bridge and the complete web bundle for browser deployment.
-
-### Testing
+### Testing & Development
 
 Run backend tests:
 

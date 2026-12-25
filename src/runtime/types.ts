@@ -6,12 +6,7 @@
 export type Phase = "idle" | "starting" | "countdown" | "flashing" | "complete";
 
 export type ColorScheme =
-	| "ocean"
-	| "midnight"
-	| "aqua"
-	| "ivory"
-	| "rose"
-	| "sage";
+	"ocean" | "midnight" | "aqua" | "ivory" | "rose" | "sage";
 
 /**
  * Colour schemes the picker offers, in display order. `satisfies` and

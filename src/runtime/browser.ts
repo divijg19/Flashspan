@@ -11,6 +11,7 @@ import buzzerUrl from "../assets/buzzer.wav?url";
 import {
 	COUNTDOWN_TICK_MS,
 	COUNTDOWN_TICKS,
+	nextDelayMs,
 	PRE_FLASH_SETTLE_MS,
 } from "../timing";
 import { getWasmCoreBridge, type WasmSessionStep } from "../wasm/coreBridge";
@@ -243,9 +244,9 @@ function stopActiveSource(): void {
  * Wall-clock time, used only for the payload fields the UI compares against
  * `Date.now()` (`emitted_at_ms`, `next_start_at_ms`).
  *
- * The driver deliberately does not schedule against this clock: it chains
- * `setTimeout` delays of fixed interval, so a clock step cannot retroactively
- * invalidate pending work.
+ * The driver schedules against `performance.now()` instead (see
+ * `nextDelayMs`): monotonic, so a wall-clock step cannot invalidate pending
+ * work, and the same clock the fake-timer tests advance.
  */
 function nowMs(): number {
 	return Date.now();
@@ -1026,18 +1027,30 @@ async function startSessionImpl(
 			events = local;
 		}
 
-		// Chained single-timer driver: at most one pending timeout. Schedule each
-		// event at a fixed interval after the previous one, not on an absolute
-		// grid — a late delivery can delay an event but never shorten the
-		// previous number's exposure.
+		// Chained single-timer driver: at most one pending timeout. Events are
+		// anchored to an absolute grid (`anchorMs + event.at` on the monotonic
+		// clock) with bounded repayment: `nextDelayMs` claws back lateness at
+		// most a capped amount per step, so systematic per-step overhead
+		// cannot accumulate as permanent drift, no exposure falls below its
+		// floor, and a stall beyond the re-anchor threshold stretches the
+		// session once instead of bursting. Mirrors the native worker.
 		const previousAtMs = (pos: number): number =>
 			pos === 0 ? 0 : events[pos - 1].at;
+		let anchorMs = performance.now();
 		const fireEvent = (pos: number): void => {
 			if (pos >= events.length) {
 				return;
 			}
 			const event = events[pos];
-			queueTimer(session, event.at - previousAtMs(pos), () => {
+			const { delayMs, anchorShiftMs } = nextDelayMs(
+				anchorMs + event.at,
+				performance.now(),
+				event.at - previousAtMs(pos),
+			);
+			if (anchorShiftMs > 0) {
+				anchorMs += anchorShiftMs;
+			}
+			queueTimer(session, delayMs, () => {
 				switch (event.kind) {
 					case "countdown": {
 						emit(listeners.countdownTick, event.value);
@@ -1063,12 +1076,12 @@ async function startSessionImpl(
 						break;
 					}
 				}
-				// Always the next event, in order and in full. With fixed
-				// intervals a backlog cannot strobe: the next event is always at
-				// least one spacing after *this* delivery, so events that were
-				// merely late fire once each rather than back to back. A
-				// backgrounded tab therefore stretches the session rather than
-				// dropping stimulus the user never saw.
+				// Always the next event, in order and in full. The delay floor
+				// in `nextDelayMs` keeps a backlog from strobing: the next
+				// event is at least one (bounded-repayment) spacing after
+				// *this* delivery, so events fire once each rather than back
+				// to back. A backgrounded tab therefore stretches the session
+				// rather than dropping stimulus the user never saw.
 				fireEvent(pos + 1);
 			});
 		};

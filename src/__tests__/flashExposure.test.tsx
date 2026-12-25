@@ -5,6 +5,7 @@ import type {
 	ShowNumber,
 	StartSessionResponse,
 } from "../runtime/types";
+import { MAX_REPAY_MS } from "../timing";
 import {
 	registerWasmCoreBridge,
 	type WasmSessionPlan,
@@ -17,10 +18,11 @@ import {
 import { startedOrFail } from "./helpers";
 
 /**
- * Every flashed number must stay on screen for at least its full exposure. The
- * driver chains fixed intervals so lateness delays an event without shortening
- * the previous exposure; tests inject lateness into timer delays and measure
- * exposure from payload timestamps.
+ * Every flashed number must stay on screen for at least its exposure minus
+ * the bounded repayment cap (invariant I1 in `core/timing.rs`). The driver
+ * anchors events to an absolute grid and repays lateness at most the cap
+ * per step, re-anchoring after a stall; tests inject lateness into timer
+ * delays and measure exposure from payload timestamps.
  */
 
 const CONFIG = {
@@ -94,7 +96,9 @@ describe("flashed number exposure", () => {
 	beforeEach(() => {
 		pendingLag = [];
 		scheduledDelays.length = 0;
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
+		});
 		originalSetTimeout = window.setTimeout.bind(window);
 		// A browser fires a timer no earlier than asked; the pad models the
 		// main thread being busy when the timer came due.
@@ -144,7 +148,7 @@ describe("flashed number exposure", () => {
 		expect(graded.validation.correct).toBe(true);
 	});
 
-	it("never shortens any number's exposure, however large the lateness", async () => {
+	it("never shortens exposure below the bounded-repayment floor, however large the lateness", async () => {
 		await browserRuntime.setSoundEnabled(false);
 		stubBridge([4, 5, 6]);
 
@@ -157,8 +161,11 @@ describe("flashed number exposure", () => {
 		await vi.advanceTimersByTimeAsync(30_000);
 
 		expect(record.shows.map((s) => s.index)).toEqual([1, 2, 3]);
+		// Repayment is capped at MAX_REPAY_MS per step, so the floor is
+		// EXPOSURE_MS - MAX_REPAY_MS; lateness beyond the re-anchor
+		// threshold is stretched, never repaid at once.
 		for (const exposure of record.exposures()) {
-			expect(exposure).toBeGreaterThanOrEqual(EXPOSURE_MS);
+			expect(exposure).toBeGreaterThanOrEqual(EXPOSURE_MS - MAX_REPAY_MS);
 		}
 
 		const graded = await browserRuntime.submitAnswer(session.session_id, 15);
@@ -235,7 +242,9 @@ describe("flashed number exposure", () => {
  */
 describe("stop during start", () => {
 	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
+		});
 	});
 
 	afterEach(async () => {

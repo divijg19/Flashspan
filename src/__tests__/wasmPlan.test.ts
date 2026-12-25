@@ -347,7 +347,9 @@ describe("WASM single-source execution", () => {
  */
 describe("plan/config agreement", () => {
 	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
+		});
 	});
 
 	afterEach(async () => {

@@ -1,3 +1,4 @@
+use crate::core::timing::next_delay;
 use crate::core::types::{
     AutoRepeatPlan, ClearScreen, SessionComplete, SessionConfig, SessionPlan, SessionStep,
     ShowNumber,
@@ -452,6 +453,28 @@ impl StopSignal {
 /// This function converts the immutable plan steps into runtime events and handles scheduling.
 // Long by design: one match arm per step kind keeps the executor auditable
 // against the plan schema in a single reading.
+/// Wait out one step's interval on the anchored schedule.
+///
+/// `scheduled_at` advances by the interval, so the target is
+/// `anchor + scheduled_at`; `next_delay` bounds the lateness repaid this
+/// step and reports an anchor shift when the session re-anchors after a
+/// stall. The wait itself still runs to a deadline computed from now, so a
+/// stop request wakes it immediately as before.
+fn wait_for_step(
+    stop: &StopSignal,
+    anchor: &mut Instant,
+    scheduled_at: &mut Duration,
+    interval: Duration,
+) {
+    *scheduled_at += interval;
+    let target = *anchor + *scheduled_at;
+    let next = next_delay(target, Instant::now(), interval);
+    if !next.anchor_shift.is_zero() {
+        *anchor += next.anchor_shift;
+    }
+    stop.wait_until(Instant::now() + next.delay);
+}
+
 #[allow(clippy::too_many_lines)]
 // Owned `Arc`/`SessionPlan` handles: called once per session or test; the
 // `&Arc` alternative would be a style regression for zero measurable gain.
@@ -465,7 +488,13 @@ fn run_session_plan<E: SessionEmitter>(
     auto_repeat_plan: Arc<Mutex<Option<AutoRepeatPlan>>>,
     beep: impl Fn(),
 ) {
-    // Iterate through steps and execute them with relative delays
+    // Anchored schedule: `anchor + scheduled_at` is the current step's
+    // target on the monotonic clock. `wait_for_step` advances it per step
+    // with bounded lateness repayment (see `core::timing::next_delay`),
+    // mirroring the browser driver.
+    let mut anchor = Instant::now();
+    let mut scheduled_at = Duration::ZERO;
+    // Iterate through steps and execute them on the anchored schedule
     for step in &plan.steps {
         // Check stop signal before processing each step
         if stop.is_requested() {
@@ -485,7 +514,7 @@ fn run_session_plan<E: SessionEmitter>(
             } => {
                 emitter.countdown_tick(value.clone());
                 let delay = Duration::from_millis(*delay_ms_before_next);
-                stop.wait_until(Instant::now() + delay);
+                wait_for_step(&stop, &mut anchor, &mut scheduled_at, delay);
             }
 
             SessionStep::ShowNumber {
@@ -510,7 +539,7 @@ fn run_session_plan<E: SessionEmitter>(
                 // pre-first-flash settle lives in the plan's final
                 // countdown delay, not here.
                 let delay = Duration::from_millis(*delay_ms_before_next);
-                stop.wait_until(Instant::now() + delay);
+                wait_for_step(&stop, &mut anchor, &mut scheduled_at, delay);
 
                 let mut st = recover_lock(&*state, "state");
                 *st = SessionState::ShowingNumbers;
@@ -527,7 +556,7 @@ fn run_session_plan<E: SessionEmitter>(
 
                 let delay = Duration::from_millis(*delay_ms_before_next);
                 if delay > Duration::from_millis(0) {
-                    stop.wait_until(Instant::now() + delay);
+                    wait_for_step(&stop, &mut anchor, &mut scheduled_at, delay);
                 }
             }
 
@@ -1466,20 +1495,24 @@ mod tests {
         let (exposure, gap) = (40u64, 20u64);
         let (elapsed, _emitter) = run_timed_plan(exposure, gap, None);
 
+        // Bounded repayment may shave each wait by its cap (10% of each
+        // interval here: 2 + 2 + 3ms countdown, 4 + 4ms shows = 15ms), so
+        // the bound is the delay floor minus the total cap.
+        let bound = timed_plan_delay_floor(exposure, gap)
+            .checked_sub(Duration::from_millis(15))
+            .expect("delay floor exceeds the total repayment cap by construction");
         assert!(
-            elapsed >= timed_plan_delay_floor(exposure, gap),
-            "the plan's delays sum to at least {:?} but the session finished in {elapsed:?}",
-            timed_plan_delay_floor(exposure, gap),
+            elapsed >= bound,
+            "the plan's delays sum to at least {bound:?} but the session finished in {elapsed:?}",
         );
     }
 
-    /// Lateness must be added to the schedule, never subtracted from it.
-    ///
-    /// This is invariant I1 in `core/timing.rs` and the desktop counterpart of
-    /// the first-flash-exposure bug the browser suite caught in
-    /// `flashExposure.test.tsx`. A slow emitter is how the bug appeared in
-    /// production: the previous event's lateness used to be deducted from this
-    /// number's window, so a flash came up short.
+    /// Lateness is repaid only within the bounded cap, never taken out of
+    /// a window beyond it. This is invariant I1 in `core/timing.rs` and the
+    /// desktop counterpart of the first-flash-exposure bug the browser suite
+    /// caught in `flashExposure.test.tsx`. A slow emitter is how the bug
+    /// appeared in production: the previous event's lateness used to be
+    /// deducted from this number's window in full, so a flash came up short.
     ///
     /// The lag is injected on `show(2)` - the event that *ends* number 1's
     /// window under continuous replacement - so that under the historical
@@ -1488,10 +1521,13 @@ mod tests {
     /// stamped before the callback runs, so number 1's own exposure stays intact
     /// either way.
     ///
-    /// The executor re-anchors each deadline to `Instant::now() + delay`, so
-    /// burning the time can only push the rest of the session later.
+    /// One step of repayment remains after the lag (show(2)'s own 60ms
+    /// interval, cap 10% = 6ms), so the elapsed bound is the old relative
+    /// bound minus that cap: over-repayment — the correctness risk — fails
+    /// it, while under-repayment is pinned exactly by the pure
+    /// `next_delay` tests in `core/timing.rs`.
     #[test]
-    fn run_session_plan_lateness_does_not_shorten_exposure() {
+    fn run_session_plan_lateness_is_repaid_within_the_cap() {
         let (exposure, gap) = (60u64, 20u64);
         let lag_ms = 150u64;
         // Emission 6 is `show(2)`: 1 global clear, 3 countdowns, show(1).
@@ -1503,15 +1539,20 @@ mod tests {
         let second_cleared = emitter.at_nth("clear", 2);
         let on_screen = Duration::from_millis(second_cleared.saturating_sub(second_shown));
 
+        // Floor: exposure minus the cap (10% of 60ms = 6ms).
         assert!(
-            on_screen >= Duration::from_millis(exposure),
-            "number 2 was on screen for {on_screen:?}, less than its {exposure}ms exposure; \
-             the lateness before it was taken out of its window",
+            on_screen >= Duration::from_millis(exposure - exposure / 10),
+            "number 2 was on screen for {on_screen:?}, below its bounded-repayment floor of {}ms; \
+             the lateness before it was taken out of its window beyond the cap",
+            exposure - exposure / 10,
         );
+        let bound = (timed_plan_delay_floor(exposure, gap) + Duration::from_millis(lag_ms))
+            .checked_sub(Duration::from_millis(exposure / 10))
+            .expect("delay floor exceeds the repayment cap by construction");
         assert!(
-            elapsed >= timed_plan_delay_floor(exposure, gap) + Duration::from_millis(lag_ms),
-            "the injected {lag_ms}ms lateness should be added to the schedule, \
-             not absorbed into it (elapsed {elapsed:?})",
+            elapsed >= bound,
+            "the injected {lag_ms}ms lateness should be added to the schedule \
+             except for one capped repayment (elapsed {elapsed:?}, bound {bound:?})",
         );
     }
 

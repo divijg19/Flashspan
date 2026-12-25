@@ -1,6 +1,7 @@
 // Property-based tests using proptest for determinism and bounds checking
 use super::engine::build_session_plan;
 use super::generate::magnitude_bounds;
+use super::timing::next_delay;
 use super::types::SessionStep;
 use super::types::{SessionConfig, SessionConfigInput, SessionPlan};
 use super::validate::{
@@ -8,6 +9,7 @@ use super::validate::{
     validate_config,
 };
 use proptest::prelude::*;
+use std::time::{Duration, Instant};
 
 #[test]
 fn prop_normalize_digits_in_bounds() {
@@ -542,4 +544,53 @@ fn prop_normalize_then_validate_is_always_ok() {
             input,
         );
     });
+}
+
+fn at(base: Instant, ms: u64) -> Instant {
+    base + Duration::from_millis(ms)
+}
+
+#[test]
+fn next_delay_on_time_waits_the_full_remaining_interval() {
+    let base = Instant::now();
+    let next = next_delay(at(base, 500), base, Duration::from_millis(500));
+    assert_eq!(next.delay, Duration::from_millis(500));
+    assert!(next.anchor_shift.is_zero());
+}
+
+#[test]
+fn next_delay_repays_small_lateness_in_full_within_the_cap() {
+    let base = Instant::now();
+    let next = next_delay(at(base, 500), at(base, 3), Duration::from_millis(500));
+    assert_eq!(next.delay, Duration::from_millis(497));
+    assert!(next.anchor_shift.is_zero());
+}
+
+#[test]
+fn next_delay_floors_at_interval_minus_cap() {
+    let base = Instant::now();
+    // Remaining wait (300ms) is below the floor: repay at most 25ms.
+    let next = next_delay(at(base, 500), at(base, 200), Duration::from_millis(500));
+    assert_eq!(next.delay, Duration::from_millis(475));
+    // The cap is also at most 10% of the interval (100ms -> 10ms).
+    let next = next_delay(at(base, 100), at(base, 90), Duration::from_millis(100));
+    assert_eq!(next.delay, Duration::from_millis(90));
+}
+
+#[test]
+fn next_delay_reanchors_after_a_stall() {
+    let base = Instant::now();
+    let next = next_delay(at(base, 500), at(base, 10_500), Duration::from_millis(500));
+    assert_eq!(next.delay, Duration::from_millis(500));
+    // Shift past the old target by the debt plus one interval, so the
+    // re-anchored target lands a full interval after `now`.
+    assert_eq!(next.anchor_shift, Duration::from_millis(10_500));
+}
+
+#[test]
+fn next_delay_handles_the_zero_interval() {
+    let base = Instant::now();
+    let next = next_delay(base, base, Duration::ZERO);
+    assert_eq!(next.delay, Duration::ZERO);
+    assert!(next.anchor_shift.is_zero());
 }
