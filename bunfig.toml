@@ -1,0 +1,13 @@
+# Bun native lint (`bun run lint:bun`): supplementary, non-gating.
+# Biome (`bun run lint:check`) remains the lint/format gate in CI; this
+# pass exists to catch bug-class rules Biome does not cover. It is kept
+# out of CI until it has proven signal, to avoid two linters racing to
+# own the same rules.
+
+[lint.rules]
+# Solid assigns JSX refs by variable (`ref={overlayRef}`), which
+# no-unassigned-vars cannot see — a false positive on AdvancedSettings.
+"no-unassigned-vars" = "off"
+# Solid app: react rules (hooks deps, jsx-key) do not apply — Solid's
+# <For> owns keying.
+"react/jsx-key" = "off"

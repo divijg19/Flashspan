@@ -162,6 +162,56 @@ jobs:
           flags: rust
         continue-on-error: true
 
+  # Guards the `rust-version` floor declared in Cargo.toml (1.92, set by the
+  # tauri band). Both jobs above float on stable, so without this a lockfile
+  # update can silently raise the real MSRV — as cargo-platform 0.3.5 once
+  # did to 1.97 through a build-only transitive.
+  msrv:
+    name: MSRV (1.92)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src-tauri
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@1.92
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            libsecret-1-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libssl-dev
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-msrv-
+
+      - name: Check host target at MSRV
+        run: cargo check --locked --all-targets
+
+      - name: Check wasm32 target at MSRV
+        run: cargo check --locked --target wasm32-unknown-unknown --all-targets
+
   wasm:
     name: WASM Build and Tests
     runs-on: ubuntu-latest

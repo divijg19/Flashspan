@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browserRuntime } from "../runtime/browser";
+import {
+	MAX_REPAY_MS,
+	nextDelayMs,
+	REANCHOR_AFTER_MS,
+	REPAY_FRACTION,
+} from "../timing";
 
 describe("flash timing: uniform exposure with continuous replacement", () => {
 	beforeEach(() => {
@@ -115,5 +121,62 @@ describe("flash timing: uniform exposure with continuous replacement", () => {
 		expect(completion.current.sum).toBe(
 			completion.current.numbers.reduce((s, n) => s + n, 0),
 		);
+	});
+});
+
+describe("nextDelayMs: bounded repayment with re-anchoring", () => {
+	it("pins the shared constants (mirrored in core/timing.rs)", () => {
+		expect(MAX_REPAY_MS).toBe(25);
+		expect(REPAY_FRACTION).toBe(0.1);
+		expect(REANCHOR_AFTER_MS).toBe(1000);
+	});
+
+	it("waits the full remaining interval when on time", () => {
+		expect(nextDelayMs(500, 0, 500)).toEqual({
+			delayMs: 500,
+			anchorShiftMs: 0,
+		});
+	});
+
+	it("repays small lateness in full, within the cap", () => {
+		// 3ms late for a target 500ms out: the wait shrinks by those 3ms.
+		expect(nextDelayMs(500, 3, 500)).toEqual({
+			delayMs: 497,
+			anchorShiftMs: 0,
+		});
+	});
+
+	it("floors the wait at interval minus the cap when lateness exceeds it", () => {
+		// 200ms late: at most 25ms is repaid this step.
+		expect(nextDelayMs(500, 200, 500)).toEqual({
+			delayMs: 475,
+			anchorShiftMs: 0,
+		});
+		// The cap is also at most 10% of the interval (100ms → 10ms).
+		expect(nextDelayMs(100, 90, 100)).toEqual({
+			delayMs: 90,
+			anchorShiftMs: 0,
+		});
+	});
+
+	it("never waits negative, however late (within the re-anchor threshold)", () => {
+		expect(nextDelayMs(500, 999, 500).delayMs).toBe(475);
+	});
+
+	it("re-anchors after a stall: full interval, anchor shifted past the next target", () => {
+		// 6000ms of debt against a 500ms interval: wait a full interval and
+		// shift the anchor so the next target is one interval from now —
+		// subsequent targets then stay a full interval apart.
+		expect(nextDelayMs(500, 10_500, 500)).toEqual({
+			delayMs: 500,
+			anchorShiftMs: 10_500,
+		});
+	});
+
+	it("handles the zero interval at the head of the chain", () => {
+		expect(nextDelayMs(1000, 1000, 0)).toEqual({
+			delayMs: 0,
+			anchorShiftMs: 0,
+		});
 	});
 });

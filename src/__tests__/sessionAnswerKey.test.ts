@@ -189,7 +189,9 @@ describe("browser grades the intended plan", () => {
  */
 describe("hidden-tab interruption", () => {
 	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "Date", "performance"],
+		});
 	});
 
 	afterEach(async () => {

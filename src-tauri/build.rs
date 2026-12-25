@@ -23,7 +23,8 @@ fn main() {
 
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
 
-    // Prefer the favicon (best fit for app icons), fall back to the project assets and src-tauri icons.
+    // Prefer the favicon (best fit for app icons, opaque for .icns), fall
+    // back to the public logo and then the copies kept in src-tauri/icons.
     let source_icon = first_existing(&[
         manifest_dir
             .join("..")
@@ -31,14 +32,8 @@ fn main() {
             .join("Ascent_Favicon.png"),
         manifest_dir
             .join("..")
-            .join("src")
-            .join("assets")
+            .join("public")
             .join("Ascent_Logo.png"),
-        manifest_dir
-            .join("..")
-            .join("src")
-            .join("assets")
-            .join("Ascent_Favicon.png"),
         manifest_dir.join("icons").join("Ascent_Logo.png"),
         manifest_dir.join("icons").join("Ascent_Banner.png"),
     ]);

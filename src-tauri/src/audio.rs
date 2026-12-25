@@ -744,11 +744,22 @@ mod tests {
 
         fn skip_one(&self) {
             self.events.lock().expect("event lock").push(Event::Skip);
-            self.queued
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                    Some(n.saturating_sub(1))
-                })
-                .ok();
+            // Saturating decrement. `try_update` would say this in one
+            // call, but it postdates the MSRV (1.92); its predecessor
+            // `fetch_update` is deprecated in favour of it on current
+            // stable, so the CAS loop is the spelling valid on both.
+            let mut queued = self.queued.load(Ordering::SeqCst);
+            while queued > 0 {
+                match self.queued.compare_exchange_weak(
+                    queued,
+                    queued - 1,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => queued = actual,
+                }
+            }
         }
 
         fn append_bytes(&self, data: &'static [u8]) {

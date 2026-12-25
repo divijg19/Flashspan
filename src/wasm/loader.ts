@@ -29,9 +29,20 @@ export async function loadWasmCoreBridge(): Promise<boolean> {
 	wasmBridgeLoadAttempted = true;
 
 	try {
-		const moduleUrl = new URL("./pkg/flashspan_core.js", import.meta.url).href;
-		const wasmUrl = new URL("./pkg/flashspan_core_bg.wasm", import.meta.url)
-			.href;
+		// The pkg files are copied verbatim into dist/assets/pkg by the
+		// build:web copy step, not emitted as hashed Vite assets, so both
+		// URLs carry @vite-ignore: without it a plain `vite build` (pkg not
+		// generated) warns, and with Vite emission the hashed names would
+		// need the chunk-relative paths to stay in lockstep by luck. The
+		// release workflow asserts the copied files landed in the tarball.
+		const moduleUrl = new URL(
+			/* @vite-ignore */ "./pkg/flashspan_core.js",
+			import.meta.url,
+		).href;
+		const wasmUrl = new URL(
+			/* @vite-ignore */ "./pkg/flashspan_core_bg.wasm",
+			import.meta.url,
+		).href;
 		const wasmModule = (await import(/* @vite-ignore */ moduleUrl)) as Record<
 			string,
 			unknown

@@ -1,10 +1,14 @@
 [package]
 name = "Flashspan"
-version = "2.9.1"
+version = "2.10.0"
 description = "Mental Maths training simulator"
 authors = ["you"]
 repository = ""
 edition = "2024"
+# Floor set by the tauri/wry dependency band; verified by the CI MSRV job.
+# Keep the lockfile's declared floors at or below this (a transitive
+# `rust-version` above it means the lock moved, not that the floor did).
+rust-version = "1.92"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -22,7 +26,10 @@ serde = { version = "1.0", features = ["derive"] }
 # `thread_rng` feature pulls in a thread-local state machine that adds ~1.8KB
 # to the wasm even though the browser always supplies an explicit seed. Tests
 # still need `rand::rng()`, so they re-enable it as a dev-dependency below.
-rand = { version = "0.10", default-features = false, features = ["std_rng", "sys_rng"] }
+rand = { version = "0.10", default-features = false, features = [
+  "std_rng",
+  "sys_rng",
+] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 log = "0.4"
@@ -54,18 +61,21 @@ rand = { version = "0.10", features = ["thread_rng"] }
 # wasm, and on desktop it would turn a panic in an audio or UI thread into a
 # hard abort rather than an unwind. Likewise rejected after measurement:
 # `opt-level = "z"` (+2.6KB wasm), extra `wasm-opt` strip passes (+118B), and
-# `-C target-cpu=mvp` (+1.9KB). `lto = "thin"` gives the same size for a faster
-# build if build time ever matters more than max optimization. The browser
-# build alone raises the release opt level to 3 (see `build:wasm`); that produced
-# a *smaller* wasm than "s" by giving LLVM more inlining to dead-code-eliminate
-# before wasm-bindgen and `wasm-opt -Oz` see it.
+# `-C target-cpu=mvp` (+1.9KB). The browser build alone raises the release opt
+# level to 3 (see `build:wasm`); re-measured on the current dependency set it
+# is both the smallest wasm and the fastest plan generation, LTO mode and
+# panic strategy are byte-identical no-ops on wasm32, and on desktop fat LTO
+# beat thin by 13% of binary size. `strip` is likewise overridden off for
+# wasm only: cargo's strip removes the `target_features` section
+# wasm-bindgen needs (and warns about), while wasm-opt's -Oz pass removes
+# the name section anyway — bundle-neutral, warning-free.
 [profile.release]
 lto = true
 codegen-units = 1
 opt-level = "s"
 strip = true
 
-# wasm-pack's bundled `wasm-opt` (binaryen 117) validates with the baseline
+# wasm-pack's bundled `wasm-opt` validates with the baseline
 # feature set off, but current rustc emits bulk-memory and non-trapping
 # float-to-int instructions (Rust's saturating `as` casts lower to
 # `trunc_sat`), so every release web build otherwise dies in the validator.
@@ -73,8 +83,4 @@ strip = true
 # only let the optimizer read its own input. `-Oz` also gives up a little more
 # size than the default `-O`, which is the right trade for a download.
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = [
-	"-Oz",
-	"--enable-bulk-memory",
-	"--enable-nontrapping-float-to-int",
-]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]
